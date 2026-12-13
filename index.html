@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#ffffff">
+<title>今天要做的事</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { background: #fff; color: #111; }
+  body {
+    font-family: "PingFang TC", "Noto Sans TC", "Heiti TC", "Microsoft JhengHei", sans-serif;
+    font-size: 20px;
+    line-height: 1.5;
+    min-height: 100vh;
+    padding: max(32px, env(safe-area-inset-top)) 24px calc(200px + env(safe-area-inset-bottom));
+  }
+  main { max-width: 640px; margin: 0 auto; }
+
+  h1 { font-size: 30px; font-weight: 700; letter-spacing: 0.02em; }
+  .date { color: #888; font-size: 16px; margin-top: 4px; }
+
+  ul { list-style: none; margin-top: 28px; }
+  li {
+    display: flex; align-items: center; gap: 16px;
+    padding: 18px 0;
+    border-bottom: 1px solid #eee;
+    user-select: none; -webkit-user-select: none;
+  }
+  .check {
+    flex: none; width: 36px; height: 36px;
+    border: 2.5px solid #111; border-radius: 10px;
+    background: #fff; cursor: pointer;
+    display: grid; place-items: center;
+    transition: background .15s;
+  }
+  .check svg { width: 22px; height: 22px; opacity: 0; transition: opacity .15s; }
+  .text { flex: 1; font-size: 24px; cursor: pointer; word-break: break-word; }
+  .del {
+    flex: none; border: 0; background: none; color: #bbb;
+    font-size: 26px; line-height: 1; padding: 6px 8px; cursor: pointer;
+  }
+  .del:hover { color: #111; }
+  li.done .check { background: #111; }
+  li.done .check svg { opacity: 1; }
+  li.done .text { color: #aaa; text-decoration: line-through; }
+
+  .empty { margin-top: 56px; color: #aaa; text-align: center; font-size: 18px; }
+
+  .clear {
+    display: none; margin: 24px auto 0; border: 0; background: none;
+    color: #888; font: inherit; font-size: 16px; cursor: pointer; text-decoration: underline;
+  }
+  .clear.show { display: block; }
+
+  /* bottom bar */
+  .bar {
+    position: fixed; left: 0; right: 0; bottom: 0;
+    background: rgba(255,255,255,.96);
+    border-top: 1px solid #eee;
+    padding: 16px 24px calc(20px + env(safe-area-inset-bottom));
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+  }
+  .hint { font-size: 17px; color: #666; min-height: 26px; text-align: center; max-width: 640px; }
+  .hint.live { color: #111; }
+  .mic {
+    width: 84px; height: 84px; border-radius: 50%;
+    border: 0; background: #111; color: #fff; cursor: pointer;
+    display: grid; place-items: center;
+    transition: transform .15s;
+  }
+  .mic svg { width: 36px; height: 36px; }
+  .mic:active { transform: scale(.94); }
+  .mic.on { animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(17,17,17,.25); }
+    50% { box-shadow: 0 0 0 16px rgba(17,17,17,0); }
+  }
+  .type-row { display: none; gap: 8px; width: 100%; max-width: 640px; }
+  .type-row.show { display: flex; }
+  .type-row input {
+    flex: 1; font: inherit; font-size: 20px; padding: 10px 14px;
+    border: 2px solid #111; border-radius: 12px; outline: none;
+  }
+  .type-row button {
+    font: inherit; font-size: 18px; padding: 0 18px; border: 0;
+    border-radius: 12px; background: #111; color: #fff; cursor: pointer;
+  }
+  .kbd {
+    border: 0; background: none; color: #999; font: inherit; font-size: 14px; cursor: pointer;
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>今天要做的事</h1>
+  <div class="date" id="date"></div>
+  <ul id="list"></ul>
+  <p class="empty" id="empty">按下面的按鈕，說說今天要做什麼</p>
+  <button class="clear" id="clear">清掉做完的</button>
+</main>
+
+<div class="bar">
+  <div class="hint" id="hint">按一下，開始說</div>
+  <button class="mic" id="mic" aria-label="說話新增">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v4"/>
+    </svg>
+  </button>
+  <div class="type-row" id="typeRow">
+    <input id="typeInput" placeholder="打字新增" enterkeyhint="done">
+    <button id="typeAdd">加入</button>
+  </div>
+  <button class="kbd" id="kbd">用打字</button>
+</div>
+
+<script>
+(() => {
+  const KEY = 'kids-todo-v1';
+  const $ = id => document.getElementById(id);
+  const list = $('list'), empty = $('empty'), clearBtn = $('clear');
+  const hint = $('hint'), mic = $('mic');
+
+  let tasks = [];
+  try { tasks = JSON.parse(localStorage.getItem(KEY)) || []; } catch { tasks = []; }
+  tasks = [...tasks.filter(t => !t.done), ...tasks.filter(t => t.done)];
+  const save = () => localStorage.setItem(KEY, JSON.stringify(tasks.map(({ text, done }) => ({ text, done }))));
+
+  const d = new Date();
+  $('date').textContent = `${d.getMonth() + 1} 月 ${d.getDate()} 日 星期${'日一二三四五六'[d.getDay()]}`;
+
+  const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+
+  // done -> very bottom; not done -> right after the last unfinished task
+  function place(t) {
+    tasks = tasks.filter(x => x !== t);
+    if (t.done) tasks.push(t);
+    else {
+      const i = tasks.findIndex(x => x.done);
+      tasks.splice(i < 0 ? tasks.length : i, 0, t);
+    }
+  }
+
+  function render() {
+    list.innerHTML = '';
+    for (const t of tasks) {
+      const li = document.createElement('li');
+      if (t.done) li.className = 'done';
+      li.innerHTML = `<div class="check" role="checkbox" aria-checked="${t.done}">${CHECK}</div>
+        <div class="text"></div><button class="del" aria-label="刪除">×</button>`;
+      li.querySelector('.text').textContent = t.text;
+      const toggle = () => {
+        t.done = !t.done;
+        li.classList.toggle('done', t.done);
+        save();
+        // let the check show for a moment, then move it
+        clearTimeout(t._timer);
+        t._timer = setTimeout(() => { place(t); save(); render(); }, 450);
+      };
+      li.querySelector('.check').onclick = toggle;
+      li.querySelector('.text').onclick = toggle;
+      li.querySelector('.del').onclick = () => { tasks = tasks.filter(x => x !== t); save(); render(); };
+      list.appendChild(li);
+    }
+    empty.style.display = tasks.length ? 'none' : 'block';
+    clearBtn.classList.toggle('show', tasks.some(t => t.done));
+  }
+
+  clearBtn.onclick = () => { tasks = tasks.filter(t => !t.done); save(); render(); };
+
+  // ---- turn a sentence into tasks ----
+  const LEAD = /^(?:\s|那|嗯+|呃+|啊+|好|然後|還有|再來|接著|另外|最後|以及|而且|我|今天|明天|等一下|晚上|下午|早上|要|想要|需要|得|必須|應該|會|去|幫我加|幫我|請|新增|記得|一個)+/;
+  const TAIL = /(?:吧|喔|哦|啦|呢|了|啊|耶|唷|好了|就好)+$/;
+
+  function parse(raw) {
+    return raw
+      .replace(/[。.!！?？;；]/g, '，')
+      .split(/[，,、\n]|然後|還有|接著|再來|之後|以後|跟著|最後|另外|而且/)
+      .map(s => s.trim().replace(LEAD, '').replace(TAIL, '').trim())
+      .filter(s => s.length >= 1);
+  }
+
+  function addFrom(raw) {
+    const items = parse(raw);
+    if (!items.length) return 0;
+    for (const text of items) place({ text, done: false });
+    save(); render();
+    return items.length;
+  }
+
+  // ---- typing ----
+  const typeInput = $('typeInput');
+  const addTyped = () => { if (addFrom(typeInput.value)) typeInput.value = ''; typeInput.focus(); };
+  $('typeAdd').onclick = addTyped;
+  typeInput.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) addTyped(); });
+  $('kbd').onclick = () => {
+    const row = $('typeRow');
+    row.classList.toggle('show');
+    $('kbd').textContent = row.classList.contains('show') ? '收起' : '用打字';
+    if (row.classList.contains('show')) typeInput.focus();
+  };
+
+  // ---- voice ----
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    hint.textContent = '這個瀏覽器不能用語音，請用打字';
+    mic.style.opacity = .3; mic.disabled = true;
+    $('typeRow').classList.add('show'); $('kbd').style.display = 'none';
+    render(); return;
+  }
+
+  let rec = null, listening = false, heard = '';
+
+  function start() {
+    rec = new SR();
+    rec.lang = 'zh-TW';
+    rec.interimResults = true;
+    rec.continuous = false;
+    heard = '';
+    rec.onresult = e => {
+      let finalText = '', interim = '';
+      for (const r of e.results) (r.isFinal ? (finalText += r[0].transcript) : (interim += r[0].transcript));
+      heard = finalText || heard;
+      hint.textContent = finalText + interim || '我在聽…';
+      hint.classList.add('live');
+    };
+    rec.onerror = e => {
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+        hint.textContent = '需要允許使用麥克風';
+      } else if (e.error === 'no-speech') {
+        hint.textContent = '沒聽到，再按一次試試';
+      } else {
+        hint.textContent = '出了點問題，再按一次';
+      }
+    };
+    rec.onend = () => {
+      listening = false; mic.classList.remove('on'); hint.classList.remove('live');
+      if (heard.trim()) {
+        const n = addFrom(heard);
+        hint.textContent = n ? `加好了 ${n} 件事` : '按一下，開始說';
+      } else if (hint.textContent === '我在聽…') {
+        hint.textContent = '按一下，開始說';
+      }
+    };
+    rec.start();
+    listening = true; mic.classList.add('on');
+    hint.textContent = '我在聽…'; hint.classList.add('live');
+  }
+
+  mic.onclick = () => { listening ? rec.stop() : start(); };
+
+  render();
+})();
+</script>
+</body>
+</html>
