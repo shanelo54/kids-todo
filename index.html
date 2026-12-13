@@ -210,45 +210,76 @@
     render(); return;
   }
 
-  let rec = null, listening = false, heard = '';
+  // iPad Safari often never ends recognition on its own and keeps the mic open,
+  // so we end it ourselves: after a short pause, after a hard limit, or when the page is hidden.
+  const PAUSE_MS = 1500;     // quiet this long after speaking -> done
+  const WAIT_MS = 7000;      // nothing said at all -> give up
+  const MAX_MS = 15000;      // never listen longer than this
+  const END_GRACE_MS = 800;  // after stop(), wait this long for the browser, then force it
+
+  let rec = null, listening = false, heard = '', errMsg = '';
+  let pauseT, maxT, graceT;
+
+  function clearTimers() { clearTimeout(pauseT); clearTimeout(maxT); clearTimeout(graceT); }
+
+  // close everything and release the mic; safe to call more than once
+  function finish() {
+    if (!listening) return;
+    listening = false;
+    clearTimers();
+    const r = rec; rec = null;
+    if (r) { r.onresult = r.onerror = r.onend = null; try { r.abort(); } catch {} }
+    mic.classList.remove('on'); hint.classList.remove('live');
+    const said = heard.trim(); heard = '';
+    if (said) {
+      const n = addFrom(said);
+      hint.textContent = n ? `加好了 ${n} 件事` : '按一下，開始說';
+    } else {
+      hint.textContent = errMsg || '沒聽到，再按一次試試';
+    }
+  }
+
+  // ask the browser to stop (it may still send the last words), then force it shortly after
+  function stopSoon() {
+    if (!listening) return;
+    clearTimeout(pauseT); clearTimeout(maxT);
+    try { rec && rec.stop(); } catch {}
+    clearTimeout(graceT);
+    graceT = setTimeout(finish, END_GRACE_MS);
+  }
 
   function start() {
+    heard = ''; errMsg = '';
     rec = new SR();
     rec.lang = 'zh-TW';
     rec.interimResults = true;
     rec.continuous = false;
-    heard = '';
     rec.onresult = e => {
-      let finalText = '', interim = '';
-      for (const r of e.results) (r.isFinal ? (finalText += r[0].transcript) : (interim += r[0].transcript));
-      heard = finalText || heard;
-      hint.textContent = finalText + interim || '我在聽…';
-      hint.classList.add('live');
+      let all = '';
+      for (const r of e.results) all += r[0].transcript;
+      if (all.trim()) heard = all;   // keep words even if never marked final
+      hint.textContent = heard || '我在聽…';
+      clearTimeout(pauseT);
+      pauseT = setTimeout(stopSoon, PAUSE_MS);
     };
     rec.onerror = e => {
-      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-        hint.textContent = '需要允許使用麥克風';
-      } else if (e.error === 'no-speech') {
-        hint.textContent = '沒聽到，再按一次試試';
-      } else {
-        hint.textContent = '出了點問題，再按一次';
-      }
+      if (e.error === 'aborted') return;
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') errMsg = '需要允許使用麥克風';
+      else if (e.error === 'no-speech') errMsg = '沒聽到，再按一次試試';
+      else errMsg = '出了點問題，再按一次';
+      finish();
     };
-    rec.onend = () => {
-      listening = false; mic.classList.remove('on'); hint.classList.remove('live');
-      if (heard.trim()) {
-        const n = addFrom(heard);
-        hint.textContent = n ? `加好了 ${n} 件事` : '按一下，開始說';
-      } else if (hint.textContent === '我在聽…') {
-        hint.textContent = '按一下，開始說';
-      }
-    };
-    rec.start();
+    rec.onend = finish;
+    try { rec.start(); } catch { rec = null; hint.textContent = '出了點問題，再按一次'; return; }
     listening = true; mic.classList.add('on');
     hint.textContent = '我在聽…'; hint.classList.add('live');
+    pauseT = setTimeout(stopSoon, WAIT_MS);
+    maxT = setTimeout(stopSoon, MAX_MS);
   }
 
-  mic.onclick = () => { listening ? rec.stop() : start(); };
+  mic.onclick = () => { listening ? stopSoon() : start(); };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) finish(); });
+  window.addEventListener('pagehide', finish);
 
   render();
 })();
